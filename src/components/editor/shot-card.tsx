@@ -8,8 +8,11 @@ import { useTranslations } from "next-intl";
 import { uploadUrl } from "@/lib/utils/upload-url";
 import { useModelStore } from "@/stores/model-store";
 import { InlineModelPicker } from "@/components/editor/model-selector";
+import { useModelGuard } from "@/hooks/use-model-guard";
 import { VideoRatioPicker } from "@/components/editor/video-ratio-picker";
 import { apiFetch } from "@/lib/api-fetch";
+import { toast } from "sonner";
+import { buildVideoPrompt } from "@/lib/ai/prompts/video-generate";
 import {
   Loader2,
   ChevronDown,
@@ -19,6 +22,9 @@ import {
   MessageCircle,
   Clock,
   Sparkles,
+  Copy,
+  Check,
+  Trash2,
 } from "lucide-react";
 
 interface Dialogue {
@@ -43,6 +49,9 @@ interface ShotCardProps {
   status: string;
   dialogues: Dialogue[];
   onUpdate: () => void;
+  batchGeneratingFrames?: boolean;
+  batchGeneratingVideo?: boolean;
+  characterDescriptions?: string;
 }
 
 const statusVariant: Record<string, "outline" | "success" | "warning" | "destructive"> = {
@@ -68,6 +77,9 @@ export function ShotCard({
   status,
   dialogues,
   onUpdate,
+  batchGeneratingFrames,
+  batchGeneratingVideo,
+  characterDescriptions,
 }: ShotCardProps) {
   const t = useTranslations();
   const getModelConfig = useModelStore((s) => s.getModelConfig);
@@ -77,11 +89,18 @@ export function ShotCard({
   const [editMotionScript, setEditMotionScript] = useState(motionScript ?? "");
   const [editCameraDirection, setEditCameraDirection] = useState(cameraDirection ?? "static");
   const [editDuration, setEditDuration] = useState(duration);
+  const [editDialogues, setEditDialogues] = useState<Dialogue[]>(dialogues);
   const [generatingFrames, setGeneratingFrames] = useState(false);
   const [generatingVideo, setGeneratingVideo] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [videoRatio, setVideoRatio] = useState("16:9");
+  const [copied, setCopied] = useState(false);
+  const imageGuard = useModelGuard("image");
+  const videoGuard = useModelGuard("video");
+  const isGeneratingFrames = generatingFrames || (!!batchGeneratingFrames && !firstFrame && !lastFrame);
+  const isGeneratingVideo = generatingVideo || (!!batchGeneratingVideo && !!firstFrame && !!lastFrame && !videoUrl);
   const variant = statusVariant[status] || "outline";
 
   async function patchShot(fields: Record<string, unknown>) {
@@ -92,12 +111,27 @@ export function ShotCard({
     });
   }
 
+  async function patchDialogue(dialogueId: string, text: string) {
+    await apiFetch(`/api/projects/${projectId}/shots/${id}/dialogues/${dialogueId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+  }
+
+  function updateDialogueText(dialogueId: string, text: string) {
+    setEditDialogues((prev) =>
+      prev.map((d) => (d.id === dialogueId ? { ...d, text } : d))
+    );
+  }
+
   async function handleDurationChange(d: number) {
     setEditDuration(d);
     await patchShot({ duration: d });
   }
 
   async function handleGenerateFrames() {
+    if (!imageGuard()) return;
     setGeneratingFrames(true);
     try {
       await apiFetch(`/api/projects/${projectId}/generate`, {
@@ -112,11 +146,13 @@ export function ShotCard({
       onUpdate();
     } catch (err) {
       console.error("Frame generate error:", err);
+      toast.error(t("common.generationFailed"));
     }
     setGeneratingFrames(false);
   }
 
   async function handleGenerateVideo() {
+    if (!videoGuard()) return;
     setGeneratingVideo(true);
     try {
       await apiFetch(`/api/projects/${projectId}/generate`, {
@@ -131,8 +167,38 @@ export function ShotCard({
       onUpdate();
     } catch (err) {
       console.error("Video generate error:", err);
+      toast.error(t("common.generationFailed"));
     }
     setGeneratingVideo(false);
+  }
+
+  function handleCopyPrompt(e: React.MouseEvent) {
+    e.stopPropagation();
+    const videoPrompt = motionScript
+      ? buildVideoPrompt({
+          sceneDescription: prompt,
+          motionScript,
+          cameraDirection,
+          characterDescriptions,
+        })
+      : prompt;
+    navigator.clipboard.writeText(videoPrompt);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+
+  async function handleDeleteShot() {
+    if (!window.confirm(`Delete shot ${sequence}? This cannot be undone.`)) return;
+    setDeleting(true);
+    try {
+      await apiFetch(`/api/projects/${projectId}/shots/${id}`, {
+        method: "DELETE",
+      });
+      onUpdate();
+    } catch (err) {
+      console.error("Delete shot error:", err);
+    }
+    setDeleting(false);
   }
 
   return (
@@ -208,31 +274,46 @@ export function ShotCard({
                 size="xs"
                 variant="outline"
                 onClick={(e) => { e.stopPropagation(); handleGenerateFrames(); }}
-                disabled={generatingFrames || generatingVideo}
+                disabled={isGeneratingFrames || isGeneratingVideo}
               >
-                {generatingFrames ? (
+                {isGeneratingFrames ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
                 ) : (
                   <ImageIcon className="h-3 w-3" />
                 )}
-                {generatingFrames ? t("common.generating") : t("project.generateFrames")}
+                {isGeneratingFrames ? t("common.generating") : t("project.generateFrames")}
               </Button>
               {firstFrame && lastFrame && (
                 <Button
                   size="xs"
                   onClick={(e) => { e.stopPropagation(); handleGenerateVideo(); }}
-                  disabled={generatingFrames || generatingVideo}
+                  disabled={isGeneratingFrames || isGeneratingVideo}
                 >
-                  {generatingVideo ? (
+                  {isGeneratingVideo ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
                   ) : (
                     <Sparkles className="h-3 w-3" />
                   )}
-                  {generatingVideo ? t("common.generating") : t("project.generateVideo")}
+                  {isGeneratingVideo ? t("common.generating") : t("project.generateVideo")}
                 </Button>
               )}
             </>
           )}
+          <button
+            onClick={handleCopyPrompt}
+            title={t("shot.copyPrompt")}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-[--text-muted] transition-colors hover:bg-[--surface] hover:text-[--text-primary]"
+          >
+            {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            onClick={handleDeleteShot}
+            disabled={deleting}
+            title="Delete shot"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-red-400 transition-all hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+          >
+            {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+          </button>
           <Badge variant={variant} className={status === "generating" ? "animate-status-pulse" : ""}>
             {status}
           </Badge>
@@ -352,17 +433,24 @@ export function ShotCard({
             />
           </div>
 
-          {dialogues.length > 0 && (
-            <div className="space-y-2 rounded-xl bg-[--surface] p-4">
+          {/* Dialogues — editable with auto-save on blur */}
+          {editDialogues.length > 0 && (
+            <div className="space-y-3 rounded-xl bg-[--surface] p-4">
               <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-[--text-muted]">
                 {t("shot.dialogue")}
               </p>
-              {dialogues.map((d) => (
-                <p key={d.id} className="text-sm leading-relaxed">
-                  <span className="font-semibold text-primary">{d.characterName}</span>
-                  <span className="mx-1.5 text-[--text-muted]">&mdash;</span>
-                  <span className="text-[--text-secondary]">{d.text}</span>
-                </p>
+              {editDialogues.map((d) => (
+                <div key={d.id} className="space-y-1">
+                  <p className="text-xs font-semibold text-primary">{d.characterName}</p>
+                  <Textarea
+                    value={d.text}
+                    onChange={(e) => updateDialogueText(d.id, e.target.value)}
+                    onBlur={() => patchDialogue(d.id, d.text)}
+                    rows={2}
+                    className="border-[--border-subtle] bg-white text-sm text-[--text-secondary] focus-visible:ring-primary/30"
+                    placeholder="Dialogue text..."
+                  />
+                </div>
               ))}
             </div>
           )}
@@ -373,14 +461,14 @@ export function ShotCard({
               size="sm"
               variant="outline"
               onClick={handleGenerateFrames}
-              disabled={generatingFrames || generatingVideo}
+              disabled={isGeneratingFrames || isGeneratingVideo}
             >
-              {generatingFrames ? (
+              {isGeneratingFrames ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <ImageIcon className="h-3.5 w-3.5" />
               )}
-              {generatingFrames ? t("common.generating") : t("project.generateFrames")}
+              {isGeneratingFrames ? t("common.generating") : t("project.generateFrames")}
             </Button>
 
             {firstFrame && lastFrame && (
@@ -405,14 +493,14 @@ export function ShotCard({
                 <Button
                   size="sm"
                   onClick={handleGenerateVideo}
-                  disabled={generatingFrames || generatingVideo}
+                  disabled={isGeneratingFrames || isGeneratingVideo}
                 >
-                  {generatingVideo ? (
+                  {isGeneratingVideo ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <Sparkles className="h-3.5 w-3.5" />
                   )}
-                  {generatingVideo ? t("common.generating") : t("project.generateVideo")}
+                  {isGeneratingVideo ? t("common.generating") : t("project.generateVideo")}
                 </Button>
               </>
             )}

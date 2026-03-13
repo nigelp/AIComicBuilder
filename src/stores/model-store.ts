@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { ulid } from "ulid";
 
-export type Protocol = "openai" | "gemini" | "seedance";
+export type Protocol = "openai" | "gemini" | "seedance" | "videogenapi";
 export type Capability = "text" | "image" | "video";
 
 export interface Model {

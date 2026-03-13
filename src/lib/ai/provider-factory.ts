@@ -1,6 +1,7 @@
 import { OpenAIProvider } from "./providers/openai";
 import { GeminiProvider } from "./providers/gemini";
 import { SeedanceProvider } from "./providers/seedance";
+import { VideoGenAPIProvider } from "./providers/videogenapi";
 import { getAIProvider, getVideoProvider } from "./index";
 import type { AIProvider, VideoProvider } from "./types";
 
@@ -42,6 +43,12 @@ export function createVideoProvider(config: ProviderConfig): VideoProvider {
       return new SeedanceProvider({
         apiKey: config.apiKey,
         baseUrl: config.baseUrl,
+        model: config.modelId,
+      });
+    case "videogenapi":
+      return new VideoGenAPIProvider({
+        apiKey: config.apiKey,
+        baseUrl: config.baseUrl || "https://videogenapi.com/api/v1",
         model: config.modelId,
       });
     default:

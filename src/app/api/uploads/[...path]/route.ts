@@ -18,7 +18,12 @@ export async function GET(
   { params }: { params: Promise<{ path: string[] }> }
 ) {
   const { path: segments } = await params;
-  const filePath = path.join(uploadDir, ...segments);
+
+  // Fix: strip leading 'uploads' segment if present to avoid double-path bug
+  // e.g. /api/uploads/uploads/frames/x.png -> /api/uploads/frames/x.png
+  const cleanSegments = segments[0] === "uploads" ? segments.slice(1) : segments;
+
+  const filePath = path.join(uploadDir, ...cleanSegments);
 
   // Prevent directory traversal
   const resolved = path.resolve(filePath);
